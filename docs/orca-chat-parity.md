@@ -67,6 +67,9 @@ Facts the spec rests on, all checked against `vibe-acp` 3.2.1 on this machine:
 
 ## Apply and try it
 
+Ready-to-post text for both requests is in `docs/upstream/`: `pr-mistral-vibe-launch-spec.md` for
+this patch and `issue-open-agent-harnesses.md` for opening the reserved contribution point.
+
 ```sh
 git clone https://github.com/stablyai/orca && cd orca
 git checkout -b mistral-vibe-chat
