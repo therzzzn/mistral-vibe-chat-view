@@ -5,6 +5,9 @@ person who owns the account it is published under. This file is the checklist fo
 
 ## What is already done
 
+Published at `https://github.com/therzzzn/mistral-vibe-chat-view`, so the publisher is `therzzzn`
+and the plugin installs as `therzzzn.mistral-vibe-chat-view`.
+
 - `orca-plugin.json` validates for manifest format 2 (`orca plugin validate .`) and the listing
   check passes with no warnings (`orca plugin check . --json`).
 - `images/icon.png` is a 256×256 static PNG, 2.8 KB, well inside the 128×128 minimum, square shape
@@ -21,12 +24,9 @@ person who owns the account it is published under. This file is the checklist fo
   orca plugin release-entry . --json
   ```
 
-## Steps only the account owner can take
+## What is left
 
-1. **Create the repository** whose owner becomes the publisher, for example
-   `github.com/<owner>/mistral-vibe-chat-view`, and push `master` to it. The directory listing is
-   keyed on that owner, so the name under `author` in the manifest does not decide it.
-2. **Tag the release commit** after `version` in `orca-plugin.json` matches it:
+1. **Push the release tag**, once `version` in `orca-plugin.json` matches the commit it names:
 
    ```sh
    git tag -a v0.1.0 -m v0.1.0
@@ -34,24 +34,26 @@ person who owns the account it is published under. This file is the checklist fo
    ```
 
    The tag is a convenience for readers; a catalog pins a full commit SHA and the plugin's
-   `contentHash`, not a tag, and each listed version is permanent.
-3. **Add the `orca-plugin` topic** to the repository, which is what the plugin directory indexes:
+   `contentHash`, not a tag, and each listed version is permanent. The tag exists locally and has
+   not been pushed.
+2. **Add the `orca-plugin` topic** to the repository, which is what the plugin directory indexes:
 
    ```sh
-   gh repo edit <owner>/mistral-vibe-chat-view --add-topic orca-plugin
+   gh repo edit therzzzn/mistral-vibe-chat-view --add-topic orca-plugin
    ```
-4. **Check the listing** at `https://orca.dev/plugins/<owner>/mistral-vibe-chat-view`. The install
+
+3. **Check the listing** at `https://orca.dev/plugins/therzzzn/mistral-vibe-chat-view`. The install
    link to put in a README is
-   `https://orca.dev/plugins/<owner>.mistral-vibe-chat-view?catalog=community`.
-5. **Ask for a community catalog entry.** A catalog entry pins the exact commit and file hash and
+   `https://orca.dev/plugins/therzzzn.mistral-vibe-chat-view?catalog=community`.
+4. **Ask for a community catalog entry.** A catalog entry pins the exact commit and file hash and
    records GitHub's numeric owner and repository ids the first time a plugin is listed, so the
    entry is written by whoever maintains the catalog, not by the plugin. Hand them the output of
    `orca plugin release-entry . --json`, which already has the right `commit`, `contentHash`,
-   `execution`, `minimumOrca`, `types`, `capabilities` and `fileTypes`. For a plugin that is the
-   repository root there is no `source.path`; `source` is:
+   `execution`, `minimumOrca`, `types`, `capabilities` and `fileTypes`. The plugin is the
+   repository root, so there is no `source.path` and `source` is:
 
    ```json
-   { "kind": "git", "url": "https://github.com/<owner>/mistral-vibe-chat-view.git", "ref": "master" }
+   { "kind": "git", "url": "https://github.com/therzzzn/mistral-vibe-chat-view.git", "ref": "master" }
    ```
 
    `commit` must be a full 40-character SHA; a tag or branch name is refused.

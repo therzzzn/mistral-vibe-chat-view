@@ -66,7 +66,8 @@ The plugin asks for three capabilities, and nothing else:
 From a shell on the machine that runs the Orca *desktop app*:
 
 ```sh
-orca plugin dev load <folder>          # development folder: edits reload it
+orca plugin install therzzzn/mistral-vibe-chat-view   # from GitHub, no catalog needed
+orca plugin dev load <folder>                       # or a development folder: edits reload it
 orca plugin open local.mistral-vibe-chat-view --panel chat
 ```
 
