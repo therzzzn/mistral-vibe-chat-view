@@ -72,8 +72,11 @@ orca plugin open local.mistral-vibe-chat-view --panel chat
 
 A plugin worker runs on the desktop machine, so when the folder lives in WSL, pass its Windows
 path — for this checkout, `\\wsl.localhost\Debian\home\sora\p\productivity\orca\plugins\mistral-vibe-chat-view`.
-The first load asks for approval and lists the three capabilities above. To publish instead, see
-`orca plugin release-entry` and Orca's catalog docs.
+The first load asks for approval and lists the three capabilities above.
+
+To publish instead, tag the release, add the `orca-plugin` topic to the repository and generate the
+catalog release entry with `orca plugin release-entry .` — `docs/publishing.md` has the whole
+checklist and what it still needs.
 
 ## Development
 

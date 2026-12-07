@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
   "id": "mistral-vibe-chat-view",
   "name": "Mistral Vibe Chat",
@@ -8,6 +9,7 @@
     "name": "Mistral Vibe Chat contributors"
   },
   "license": "MIT",
+  "icon": "images/icon.png",
   "engines": {
     "orca": ">=1.4.247"
   },
@@ -28,7 +30,7 @@
       {
         "key": "command",
         "title": "Vibe command",
-        "description": "How Orca starts Mistral Vibe's ACP server. A plain `vibe-acp` uses the one on PATH; an absolute path or a wrapper script works too. Arguments are allowed, for example `vibe-acp --model mistral-large-4-0`.",
+        "description": "How Orca starts Mistral Vibe's ACP server. A plain `vibe-acp` uses the one on PATH; an absolute path or a wrapper script works too. `vibe-acp` itself only takes `-h`, `-v` and `--setup`, so choose the model from the chat's model picker instead of arguments.",
         "type": "string",
         "default": "vibe-acp",
         "placeholder": "vibe-acp"
