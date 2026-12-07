@@ -86,6 +86,7 @@ orca plugin types .                # write .orca/types for the editor
 orca plugin test .                 # 47 tests in Node, no Orca window
 orca plugin check . --json         # render the panel twice against a stand-in host
 VIBE_CHAT_E2E=1 orca plugin test . # drive the real vibe-acp end to end (costs a model call)
+node scripts/vibe-acp-smoke.mjs   # check the ACP facts the upstream patch rests on
 orca plugin dev watch . --check --shot .orca/shots --json
 orca plugin validate . --json && orca plugin inspect . --json
 npx -p typescript@5.9.3 tsc -p .

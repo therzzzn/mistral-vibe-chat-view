@@ -38,11 +38,12 @@ Orca ships that format, no community plugin can put Vibe into the chat tab.
 
 ## What does work: `docs/orca-chat-parity.patch`
 
-Five files against `stablyai/orca`, two of them new:
+Six files against `stablyai/orca`, two of them new:
 
 - `src/main/mistral-vibe/mistral-vibe-acp-launch-spec.ts` — `vibe-acp`, no launch flags, plain ACP
   dialect, `VIBE_HOME` account binding, `~/.local/bin` install directory, Vibe's four modes mapped
-  onto its session selectors, `/compact` support, `keepsEverySession` (ACP has no `session/delete`).
+  onto its session selectors, session-kind model discovery (Vibe deletes the listing session
+  afterwards), `/compact` support.
 - `src/main/mistral-vibe/mistral-vibe-acp-launch-spec.test.ts` — the registration, the mode
   mapping, the account binding and the setup commands, asserted through the same entry points a
   chat start uses.
@@ -53,21 +54,31 @@ Five files against `stablyai/orca`, two of them new:
   agent cannot be missed in: its permission modes, and the profile that decides slash commands and
   skill folders (`null`: Orca knows no Vibe skill folders yet).
 
-Facts the spec rests on, all checked against `vibe-acp` 3.2.1 on this machine:
+Facts the spec rests on, all checked against a live `vibe-acp` 3.2.1 with
+`scripts/vibe-acp-smoke.mjs` (`docs/upstream/live-smoke.md` has the output):
 
 | Question | Answer |
 | --- | --- |
-| Launch flags for model / mode / thinking | None exist. `vibe-acp` accepts only `-h`, `-v`, `--setup`; the model, `mode` (ask, accept-edits, smart-approve, auto-approve) and `thinking` arrive as session config options on `session/new`, which the chat's pickers already read. |
-| Approvals | Standard `session/request_permission`, with `allow_once` / `allow_always` / `reject_once` / `reject_always` plus Vibe's path-scoped variants. |
-| Reopening a conversation | `session/load` replays it as `session/update` notifications before answering; every chunk carries `messageId`, hence `historyCatchUp: 'user-message-id'`. |
-| Where Vibe keeps its state | `$VIBE_HOME` (default `~/.vibe`): config, sign-in, sessions. |
+| Launch flags for model / mode / thinking | None exist. `vibe-acp` accepts only `-h`, `-v`, `--setup`; the model, `mode` and `thinking` arrive as session config options on `session/new`, which the chat's pickers already read. |
+| Modes | The session advertises `ask`, `accept-edits`, `smart-approve` and `auto-approve`, and `session/set_config_option` accepts each one for `mode`. |
+| Approvals | Standard `session/request_permission`, with `allow_once` / `allow_always` / `reject_once` and Vibe's command-scoped variants. Under `ask` Vibe still runs commands it judges safe, so Orca selects the mode rather than answering every request. |
+| Reopening a conversation | `session/load` replays it as `session/update` notifications before answering; each user, thought and answer chunk carries `update.messageId`, hence `historyCatchUp: 'user-message-id'`. |
+| Listing models | Only a session lists them, and `initialize` advertises `sessionCapabilities.delete`, so `session/delete` removes the listing session: `modelDiscovery: { kind: 'session' }`. |
+| Where Vibe keeps its state | `$VIBE_HOME` (default `~/.vibe`): config, sign-in, sessions, `trusted_folders.toml`. |
 | Install location | `uv tool install mistral-vibe` → `~/.local/bin/vibe-acp`. |
+| Standing instructions | `AGENTS.md` in the workspace, but read only when the folder is in `$VIBE_HOME/trusted_folders.toml`; `_meta` hints on `session/new` change nothing. |
 
 ## What has been checked, and what has not
 
-On a fresh clone of `stablyai/orca` at `b8b0fa0a` with the patch applied (`git am`):
+Against the real binary:
 
-- `vitest run src/main/mistral-vibe/mistral-vibe-acp-launch-spec.test.ts` — 7 tests pass.
+- `node scripts/vibe-acp-smoke.mjs --model` — 16 checks: capabilities, the four modes and their
+  session selectors, a live approval under `ask`, the replay's `update.messageId`, `/compact`, and
+  `session/delete` plus `session/list`. `docs/upstream/live-smoke.md` has the output.
+
+Against a fresh clone of `stablyai/orca` at `b8b0fa0a` with the patch applied (`git am`):
+
+- `vitest run src/main/mistral-vibe` — 7 tests pass.
 - The neighbours a new chat agent touches — `src/main/qoder-cn`, `src/main/acp/launch`,
   `src/main/hermes`, `src/shared/native-chat`, `src/shared/agent-launch` — 76 files, 429 tests
   pass. `src/main/runtime/agent-session`, `src/main/agent-launch`, `src/shared/agent-session` and
@@ -80,19 +91,14 @@ On a fresh clone of `stablyai/orca` at `b8b0fa0a` with the patch applied (`git a
 
 Still to do before it could merge:
 
-1. A full `pnpm test`, and a real launch — macOS and Windows — of
-   `orca agent launch --agent mistral-vibe --surface chat`. Nothing here has started a Vibe chat
-   through Orca.
-2. `instructions`: absent, so a chat with standing instructions — every bot — cannot start until
-   Vibe's instructions channel is mapped. Vibe reads the folder's `AGENTS.md` as project context,
-   so writing Orca's block there (`writeFolderContextFile`) is the likely delivery; it needs a live
-   check first.
-3. Decide `modelDiscovery`: Vibe lists models in-session, so the new-chat picker needs either
-   `kind: 'session'` discovery (which would also have to discard the listing session, since Vibe
-   keeps every one under `$VIBE_HOME/logs/session/unified/<id>`) or `kind: 'unavailable'` (what the
-   patch ships).
-4. Decide `transcriptImport`: `null` until Vibe's journal format is mapped, so Session History
-   shows no Vibe rows.
+1. A full `pnpm test`, and a real launch — `orca agent launch --agent mistral-vibe --surface chat`
+   on macOS and Windows, and mobile chat. Nothing here has opened a Vibe chat through Orca; this
+   WSL runtime has no desktop plugin service, so it needs a patched app or an upstream build.
+2. `instructions`: absent, so a chat with standing instructions — every bot — cannot start. The
+   delivery is almost certainly Orca's block in the folder's `AGENTS.md`, but that only counts once
+   the folder is trusted in Vibe's own `trusted_folders.toml`, and Orca does not write that today.
+3. `transcriptImport`: `null` until Vibe's journal format is mapped, so Session History shows no
+   Vibe rows.
 
 ## Apply and try it
 
