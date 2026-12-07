@@ -73,6 +73,10 @@ export type Launch = {
   /** The folder as the agent sees it: what a session opens in. */
   dir: string
   wsl: boolean
+  /** The distribution, when this goes through wsl.exe. */
+  distro?: string
+  /** The agent command itself, kept apart from the wsl.exe wrapper that runs it. */
+  inner?: { command: string; args: string[] }
 }
 
 export class ChatEngine {
@@ -100,6 +104,10 @@ export class ChatEngine {
   /** The turn in flight, and a session switch in flight, so `idle()` can wait on both. */
   private turn: Promise<void> | null = null
   private work: Promise<void> | null = null
+  /** Bumped by every start and stop, so a superseded start cannot touch the current process. */
+  private generation = 0
+  /** The last start failure was a command that could not be found, not an agent that refused. */
+  private notFound = false
   private dirty: { reset: boolean; ids: Set<string>; sends: Map<string, ChatItem> } = emptyDirty()
   private lastSent = new Map<string, ChatItem>()
   private flushTimer: ReturnType<typeof setTimeout> | null = null
@@ -154,6 +162,9 @@ export class ChatEngine {
     await this.ensureStarted()
     if (!this.ready()) return this.state()
     if (this.busy) throw new Error('A turn is already running. Stop it before sending another.')
+    // A session switch started by New chat, Restart or a click in the list must finish first,
+    // or this would send a second session/load and replay the conversation twice.
+    await this.settledSessionSwitch()
     // A fresh engine has no session; one that was stopped or restarted needs the saved
     // conversation replayed into the new process before it can continue it.
     if (!this.sessionId) await this.openSession(null)
@@ -165,6 +176,10 @@ export class ChatEngine {
     // A turn outlives a panel request's 30 s deadline, so it reports itself through posts.
     this.turn = this.track(this.runTurn(trimmed))
     return this.state()
+  }
+
+  private async settledSessionSwitch(): Promise<void> {
+    if (this.work) await this.work.catch(() => undefined)
   }
 
   /** Resolves once nothing is in flight: the answer a turn and a session switch end on. */
@@ -239,6 +254,7 @@ export class ChatEngine {
   async setConfig(id: string, value: string): Promise<ChatState> {
     await this.ensureStarted()
     if (!this.ready() || !this.sessionId) return this.state()
+    await this.settledSessionSwitch()
     if (!this.sessionLive) await this.openSession(this.sessionId)
     this.error = null
     try {
@@ -352,9 +368,35 @@ export class ChatEngine {
     const settings = { ...SETTINGS_DEFAULTS, ...(await this.deps.settings()) }
     const desktopCwd = (await this.deps.workspacePath()) ?? null
     const launch = resolveLaunch(settings, desktopCwd)
+    const generation = ++this.generation
     this.status = 'starting'
-    this.detail = launch.wsl ? `starting in WSL: ${launch.command} ${launch.args.join(' ')}` : null
     this.publish()
+
+    if (await this.launch(launch, generation)) return
+
+    // A GUI-launched Orca and `wsl.exe` both come with a bare PATH: `vibe-acp`, which a Vibe
+    // install puts in ~/.local/bin, is found through the person's login shell instead. Only a
+    // command that could not be found is worth that retry.
+    const firstError = this.error
+    const retry = this.notFound && generation === this.generation ? withLoginShell(launch) : null
+    if (retry) {
+      this.deps.log(`retrying ${launch.command} through a login shell`)
+      if (await this.launch(retry, generation)) return
+      // The shell's own failure would hide the reason the first attempt gave.
+      if (generation === this.generation) this.error = firstError
+    }
+
+    if (generation !== this.generation) return
+    this.status = 'error'
+    this.detail = this.error
+    this.publish()
+  }
+
+  /** Starts one command line and handshakes; false when it could not be reached. */
+  private async launch(launch: Launch, generation: number): Promise<boolean> {
+    this.notFound = false
+    this.detail = launch.wsl ? `starting in WSL: ${launch.command} ${launch.args.join(' ')}` : null
+    if (launch.wsl) this.publish()
 
     const callbacks: RpcCallbacks = {
       onNotification: (method, params) => this.onNotification(method, params),
@@ -384,18 +426,38 @@ export class ChatEngine {
         },
         clientInfo: { name: 'orca-mistral-vibe-chat', title: 'Orca Mistral Vibe Chat', version: '0.1.0' }
       }, HANDSHAKE_MS)) as { agentInfo?: { name?: string; title?: string; version?: string } } | undefined
+      if (generation !== this.generation) {
+        // Stopped or restarted while the handshake ran: this child belongs to nobody.
+        this.discard(process)
+        return false
+      }
       const info = handshake?.agentInfo
       this.agentName = info?.title ?? info?.name ?? 'Mistral Vibe'
       if (info?.version) this.agentName = `${this.agentName} ${info.version}`
       this.status = 'ready'
       this.detail = null
+      this.error = null
+      this.publish()
+      return true
     } catch (failure) {
+      if (generation !== this.generation) {
+        this.discard(process)
+        return false
+      }
       this.error = message(failure)
-      this.stopProcess('handshake failed')
-      this.status = 'error'
-      this.detail = this.error
+      this.notFound = /ENOENT|ENOTFOUND|not found|could not start|no such file/i.test(this.error)
+      this.discard(process)
+      return false
     }
-    this.publish()
+  }
+
+  /** Ends one start attempt without touching a newer process or the generation counter. */
+  private discard(process: AgentProcess): void {
+    process.kill()
+    if (this.process === process) this.process = null
+    this.sessionLive = false
+    this.started = null
+    this.settlePermission(null)
   }
 
   /** Opens a fresh session, or replays an existing one when `sessionId` is given. */
@@ -441,6 +503,7 @@ export class ChatEngine {
   }
 
   private stopProcess(reason: string): void {
+    this.generation += 1
     this.sessionLive = false
     this.started = null
     this.settlePermission(null)
@@ -806,8 +869,25 @@ export function resolveLaunch(
     command: 'wsl.exe',
     args: ['-d', distro, '--cd', dir, '--', command, ...args],
     dir,
-    wsl: true
+    wsl: true,
+    distro,
+    inner: { command, args }
   }
+}
+
+/**
+ * The same command line, run through a login shell so it sees the PATH the person sees:
+ * `bash -lc 'exec "$@"' _ <command> <args…>` passes the command as arguments, so nothing is
+ * re-quoted and the shell is replaced by the agent.
+ */
+export function withLoginShell(launch: Launch): Launch | null {
+  const agent = launch.inner ?? { command: launch.command, args: launch.args }
+  const shell = ['bash', '-lc', 'exec "$@"', '_', agent.command, ...agent.args]
+  if (launch.wsl) {
+    if (!launch.distro) return null
+    return { ...launch, args: ['-d', launch.distro, '--cd', launch.dir, '--', ...shell] }
+  }
+  return { ...launch, command: 'bash', args: shell.slice(1) }
 }
 
 /** `C:\Users\me\repo` as `/mnt/c/Users/me/repo`, the path the same folder has inside WSL. */

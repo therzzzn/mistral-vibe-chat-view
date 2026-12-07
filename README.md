@@ -44,7 +44,7 @@ Orca's Settings → Plugins → Mistral Vibe Chat:
 
 | Setting | Meaning |
 | --- | --- |
-| **Vibe command** | How to start the ACP server. Default `vibe-acp`; an absolute path, a wrapper script or extra arguments (`vibe-acp --model mistral-large-4-0`) all work. |
+| **Vibe command** | How to start the ACP server. Default `vibe-acp`; an absolute path, a wrapper script or extra arguments (`vibe-acp --model mistral-large-4-0`) all work. If the first start cannot find the command — a GUI-launched Orca and `wsl.exe` both come with a bare `PATH` — it retries once through your login shell (`bash -lc 'exec "$@"' _ <command> …`), which is where a Vibe install puts it. |
 | **Run Vibe in WSL** | Windows only. Run the command inside this WSL distribution. Left empty, a workspace Orca records as a `\\wsl.localhost\…` path uses its own distribution, and the folder is translated to its Linux path (`wsl.exe -d <distro> --cd <path> -- vibe-acp`). |
 | **Reopen the last conversation** | When the panel opens, reconnect and let Vibe replay the conversation it last drew. |
 
@@ -61,11 +61,25 @@ The plugin asks for three capabilities, and nothing else:
 - Mistral Vibe installed and signed in, with `vibe-acp` on `PATH` (`vibe --setup` once). Any Vibe
   that ships ACP mode works; `vibe-acp --version` tells you what you have.
 
+## Installing it in Orca
+
+From a shell on the machine that runs the Orca *desktop app*:
+
+```sh
+orca plugin dev load <folder>          # development folder: edits reload it
+orca plugin open local.mistral-vibe-chat-view --panel chat
+```
+
+A plugin worker runs on the desktop machine, so when the folder lives in WSL, pass its Windows
+path — for this checkout, `\\wsl.localhost\Debian\home\sora\p\productivity\orca\plugins\mistral-vibe-chat-view`.
+The first load asks for approval and lists the three capabilities above. To publish instead, see
+`orca plugin release-entry` and Orca's catalog docs.
+
 ## Development
 
 ```sh
 orca plugin types .                # write .orca/types for the editor
-orca plugin test .                 # 40 tests in Node, no Orca window
+orca plugin test .                 # 47 tests in Node, no Orca window
 orca plugin check . --json         # render the panel twice against a stand-in host
 VIBE_CHAT_E2E=1 orca plugin test . # drive the real vibe-acp end to end (costs a model call)
 orca plugin dev watch . --check --shot .orca/shots --json

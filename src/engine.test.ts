@@ -1,8 +1,17 @@
 // The engine against a stand-in agent process: turn flow, streaming patches, approvals,
 // replays and what it leaves in storage.
-import { assert, test } from 'orca/testing'
+import { assert, mockHost, test } from 'orca/testing'
 import type { RpcCallbacks } from './acp'
-import { ChatEngine, asWslPath, readConfigs, resolveLaunch, splitCommand, type AgentProcess, type EngineDeps } from './engine'
+import {
+  ChatEngine,
+  asWslPath,
+  readConfigs,
+  resolveLaunch,
+  splitCommand,
+  withLoginShell,
+  type AgentProcess,
+  type EngineDeps
+} from './engine'
 import type { ChatPatch, ChatState } from './protocol'
 
 type Script = Record<string, (params: Record<string, unknown>) => unknown>
@@ -521,7 +530,9 @@ test('runs Vibe inside the WSL distribution a workspace lives in', () => {
     command: 'wsl.exe',
     args: ['-d', 'Ubuntu', '--cd', '/home/me/repo', '--', 'vibe-acp'],
     dir: '/home/me/repo',
-    wsl: true
+    wsl: true,
+    distro: 'Ubuntu',
+    inner: { command: 'vibe-acp', args: [] }
   })
 })
 
@@ -529,6 +540,174 @@ test('translates a Windows folder for a WSL distribution set by hand', () => {
   const launch = resolveLaunch({ command: 'vibe-acp', wslDistro: 'Ubuntu', autoStart: true }, 'C:\\work\\repo', 'win32')
   assert.deepEqual(launch.args, ['-d', 'Ubuntu', '--cd', '/mnt/c/work/repo', '--', 'vibe-acp'])
   assert.equal(launch.dir, '/mnt/c/work/repo')
+})
+
+test('wraps a bare command through a login shell', () => {
+  const launch = resolveLaunch({ command: 'vibe-acp --model big', wslDistro: '', autoStart: true }, '/repo')
+  assert.deepEqual(withLoginShell(launch), {
+    command: 'bash',
+    args: ['-lc', 'exec "$@"', '_', 'vibe-acp', '--model', 'big'],
+    cwd: '/repo',
+    dir: '/repo',
+    wsl: false
+  })
+})
+
+test('wraps a WSL command through a login shell in that distribution', () => {
+  const launch = resolveLaunch(
+    { command: 'vibe-acp', wslDistro: '', autoStart: true },
+    '\\\\wsl.localhost\\Ubuntu\\home\\me\\repo',
+    'win32'
+  )
+  assert.deepEqual(withLoginShell(launch)?.args, [
+    '-d',
+    'Ubuntu',
+    '--cd',
+    '/home/me/repo',
+    '--',
+    'bash',
+    '-lc',
+    'exec "$@"',
+    '_',
+    'vibe-acp'
+  ])
+})
+
+test('finds the agent through a login shell when a bare PATH cannot', async () => {
+  const launched: string[] = []
+  const storage = new Map<string, unknown>()
+  const host = mockHost()
+  const deps: EngineDeps = {
+    postState: () => {},
+    postPatch: () => {},
+    storage: {
+      get: async (key) => storage.get(key) ?? null,
+      set: async (key, value) => {
+        storage.set(key, value)
+      }
+    },
+    settings: async () => ({ command: 'vibe-acp', wslDistro: '', autoStart: true }),
+    workspacePath: async () => '/repo',
+    log: () => {},
+    createProcess: (options) => {
+      launched.push(`${options.command} ${options.args.join(' ')}`.trim())
+      // The first attempt cannot find the command; the login shell can.
+      const found = launched.length > 1
+      return {
+        alive: true,
+        start: () => {},
+        notify: () => {},
+        kill: () => {},
+        request: async (method: string) => {
+          if (!found) throw new Error(`could not start vibe-acp: ENOENT`)
+          if (method === 'initialize') return { agentInfo: { title: 'Mistral Vibe', version: '3.0.0' } }
+          if (method === 'session/new') return { sessionId: 's1' }
+          return {}
+        }
+      }
+    }
+  }
+
+  const engine = new ChatEngine(deps)
+  await engine.newSession()
+  await engine.idle()
+
+  assert.deepEqual(launched, ['vibe-acp', 'bash -lc exec "$@" _ vibe-acp'])
+  assert.equal(engine.state().agent, 'ready')
+  assert.equal(engine.state().agentName, 'Mistral Vibe 3.0.0')
+  // The first attempt's failure is not left on screen once the retry worked.
+  assert.equal(engine.state().error, null)
+  engine.dispose()
+})
+
+test('does not reach for a login shell when the agent itself failed', async () => {
+  const launched: string[] = []
+  const deps: EngineDeps = {
+    postState: () => {},
+    postPatch: () => {},
+    storage: { get: async () => null, set: async () => {} },
+    settings: async () => ({ command: 'vibe-acp', wslDistro: '', autoStart: true }),
+    workspacePath: async () => '/repo',
+    log: () => {},
+    createProcess: (options) => {
+      launched.push(options.command)
+      return {
+        alive: true,
+        start: () => {},
+        notify: () => {},
+        kill: () => {},
+        request: async () => {
+          throw new Error('initialize: the agent refused the handshake')
+        }
+      }
+    }
+  }
+
+  const engine = new ChatEngine(deps)
+  await engine.newSession()
+  await engine.idle()
+
+  assert.deepEqual(launched, ['vibe-acp'])
+  assert.match(engine.state().error ?? '', /refused the handshake/)
+  engine.dispose()
+})
+
+test('a start a stop overtook cannot disturb the one that replaced it', async () => {
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const created: { killed: boolean; handshakes: number }[] = []
+  let attempt = 0
+  const deps: EngineDeps = {
+    postState: () => {},
+    postPatch: () => {},
+    storage: { get: async () => null, set: async () => {} },
+    settings: async () => ({ command: 'vibe-acp', wslDistro: '', autoStart: true }),
+    workspacePath: async () => '/repo',
+    log: () => {},
+    createProcess: () => {
+      const index = attempt++
+      const agent = {
+        killed: false,
+        handshakes: 0,
+        alive: true,
+        start: () => {},
+        notify: () => {},
+        kill: () => {
+          agent.killed = true
+          agent.alive = false
+        },
+        request: async (method: string) => {
+          if (method === 'initialize') {
+            agent.handshakes += 1
+            // The first attempt answers only after it has been overtaken.
+            if (index === 0) await gate
+            return { agentInfo: { title: 'Mistral Vibe', version: '3.0.0' } }
+          }
+          if (method === 'session/new') return { sessionId: 's1' }
+          return {}
+        }
+      }
+      created.push(agent)
+      return agent
+    }
+  }
+
+  const engine = new ChatEngine(deps)
+  void engine.newSession()
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  await engine.stop()
+  await engine.newSession()
+  await engine.idle()
+  release()
+  await new Promise((resolve) => setTimeout(resolve, 5))
+
+  assert.equal(created.length, 2)
+  assert.equal(created[0].killed, true)
+  assert.equal(engine.state().agent, 'ready')
+  assert.equal(engine.state().error, null)
+  engine.dispose()
 })
 
 test('leaves a Windows-only setup alone', () => {
