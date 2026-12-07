@@ -38,12 +38,20 @@ Orca ships that format, no community plugin can put Vibe into the chat tab.
 
 ## What does work: `docs/orca-chat-parity.patch`
 
-One launch spec plus two lines of registration, against `stablyai/orca`:
+Five files against `stablyai/orca`, two of them new:
 
 - `src/main/mistral-vibe/mistral-vibe-acp-launch-spec.ts` — `vibe-acp`, no launch flags, plain ACP
-  dialect, `VIBE_HOME` account binding, `~/.local/bin` install directory, `/compact` support.
+  dialect, `VIBE_HOME` account binding, `~/.local/bin` install directory, Vibe's four modes mapped
+  onto its session selectors, `/compact` support, `keepsEverySession` (ACP has no `session/delete`).
+- `src/main/mistral-vibe/mistral-vibe-acp-launch-spec.test.ts` — the registration, the mode
+  mapping, the account binding and the setup commands, asserted through the same entry points a
+  chat start uses.
 - `acp-launch-registry.ts` — import it and append to `ACP_LAUNCH_SPECS`.
-- `agent-session-setup-commands.ts` — `mistral-vibe` signs in with `vibe --setup`.
+- `agent-session-setup-commands.ts` — `mistral-vibe` signs in with `vibe --setup` and installs with
+  `uv tool install mistral-vibe`.
+- `agent-chat-permission-support.ts` and `native-chat-agent-profiles.ts` — the two registries a chat
+  agent cannot be missed in: its permission modes, and the profile that decides slash commands and
+  skill folders (`null`: Orca knows no Vibe skill folders yet).
 
 Facts the spec rests on, all checked against `vibe-acp` 3.2.1 on this machine:
 
@@ -55,13 +63,34 @@ Facts the spec rests on, all checked against `vibe-acp` 3.2.1 on this machine:
 | Where Vibe keeps its state | `$VIBE_HOME` (default `~/.vibe`): config, sign-in, sessions. |
 | Install location | `uv tool install mistral-vibe` → `~/.local/bin/vibe-acp`. |
 
-## Still to do before it could merge
+## What has been checked, and what has not
 
-1. A scripted-CLI fixture beside `src/main/acp/__fixtures__/` and a spec test, the way Kilo and
-   OpenCode have one.
-2. `pnpm install && pnpm test` on the touched area, plus a real launch on a Mac and a Windows host.
+On a fresh clone of `stablyai/orca` at `b8b0fa0a` with the patch applied (`git am`):
+
+- `vitest run src/main/mistral-vibe/mistral-vibe-acp-launch-spec.test.ts` — 7 tests pass.
+- The neighbours a new chat agent touches — `src/main/qoder-cn`, `src/main/acp/launch`,
+  `src/main/hermes`, `src/shared/native-chat`, `src/shared/agent-launch` — 76 files, 429 tests
+  pass. `src/main/runtime/agent-session`, `src/main/agent-launch`, `src/shared/agent-session` and
+  `src/shared/agent-status`: 458 pass, with 3 failures in
+  `agent-session-store-transactions.test.ts` that reproduce on the parent commit without the patch.
+- `tsrs --project config/tsconfig.node.json` (the repo's native type checker) reports four
+  `TS5088` cyclic-type errors in `src/main/runtime/orchestration/crew/*` and
+  `structured-claude-piped-test-support.ts`, and none in the files this patch touches. Plain `tsc`
+  cannot finish on this 9 GB machine; it runs out of memory on the whole node project.
+
+Still to do before it could merge:
+
+1. A full `pnpm test`, and a real launch — macOS and Windows — of
+   `orca agent launch --agent mistral-vibe --surface chat`. Nothing here has started a Vibe chat
+   through Orca.
+2. `instructions`: absent, so a chat with standing instructions — every bot — cannot start until
+   Vibe's instructions channel is mapped. Vibe reads the folder's `AGENTS.md` as project context,
+   so writing Orca's block there (`writeFolderContextFile`) is the likely delivery; it needs a live
+   check first.
 3. Decide `modelDiscovery`: Vibe lists models in-session, so the new-chat picker needs either
-   `kind: 'session'` discovery or `kind: 'unavailable'` (what the patch ships).
+   `kind: 'session'` discovery (which would also have to discard the listing session, since Vibe
+   keeps every one under `$VIBE_HOME/logs/session/unified/<id>`) or `kind: 'unavailable'` (what the
+   patch ships).
 4. Decide `transcriptImport`: `null` until Vibe's journal format is mapped, so Session History
    shows no Vibe rows.
 
