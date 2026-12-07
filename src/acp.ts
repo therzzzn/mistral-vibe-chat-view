@@ -75,6 +75,9 @@ export class AcpProcess {
     this.stopped = false
     child.stdout.on('data', (chunk) => this.consume(chunk.toString()))
     child.stderr.on('data', (chunk) => this.onStderr(chunk.toString()))
+    // A pipe to a process that just died raises EPIPE on write; without a listener that is an
+    // uncaught error event, which would take the whole worker down mid-turn.
+    child.stdin.on('error', (error) => this.finish(`the agent's stdin failed: ${error.message}`))
     child.on('error', (error) => this.finish(`could not start ${this.options.command}: ${error.message}`))
     child.on('exit', (code, signal) => {
       this.finish(signal ? `${this.options.command} exited on ${signal}` : `${this.options.command} exited with code ${code}`)
@@ -130,6 +133,9 @@ export class AcpProcess {
   }
 
   private consume(chunk: string): void {
+    // Lines still buffered when the process was killed must not reach the transcript of the
+    // conversation that replaced it.
+    if (this.stopped || !this.child) return
     this.buffer += chunk
     let index = this.buffer.indexOf('\n')
     while (index >= 0) {
@@ -142,6 +148,7 @@ export class AcpProcess {
 
   /** Vibe can print a banner before its JSON; anything unparsable is logged, not fatal. */
   private handleLine(line: string): void {
+    if (this.stopped || !this.child) return
     let message: Record<string, unknown>
     try {
       message = JSON.parse(line) as Record<string, unknown>

@@ -247,7 +247,9 @@ export default function Panel() {
       <Textarea
         label="Message Mistral Vibe"
         labelHidden
-        placeholder={ready ? 'Message Vibe — Enter sends, Shift+Enter adds a line' : 'Send to start the agent'}
+        placeholder={
+          ready ? 'Message Vibe — ⌘/Ctrl+Enter sends, Enter adds a line' : 'Send to start the agent'
+        }
         rows={3}
         value={text}
         onChange={(value) => set(draft, value)}

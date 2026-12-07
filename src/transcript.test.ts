@@ -81,13 +81,19 @@ test('replaces the plan each time the agent sends one', () => {
 test('reports only what changed, so a panel redraw stays small', () => {
   const transcript = new Transcript()
   const first = transcript.apply({ sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: 'one' } })
-  assert.equal(first.upserts.length, 1)
+  assert.deepEqual(
+    first.map((item) => item.text),
+    ['one']
+  )
 
   const unchanged = transcript.apply({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '' } })
-  assert.deepEqual(unchanged, { reset: false, upserts: [], appends: [] })
+  assert.deepEqual(unchanged, [])
 
   const grown = transcript.apply({ sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: ' two' } })
-  assert.equal(grown.upserts[0].text, 'one two')
+  assert.deepEqual(
+    grown.map((item) => item.text),
+    ['one two']
+  )
 })
 
 test('adds the person’s turn and this plugin’s notes as items', () => {

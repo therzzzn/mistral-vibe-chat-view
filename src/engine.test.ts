@@ -159,9 +159,13 @@ test('runs a turn: the person’s message, streamed answer and a tool call', asy
     }
   })
 
-  const state = await run.engine.prompt('say hello')
+  const sent = await run.engine.prompt('say hello')
+  // The request answers at once: a turn can outlast a panel request's deadline.
+  assert.equal(sent.busy, true)
+  await run.engine.idle()
   run.engine.flush()
 
+  const state = run.engine.state()
   assert.equal(state.agent, 'ready')
   assert.equal(state.sessionId, 's1')
   assert.equal(state.busy, false)
@@ -198,6 +202,7 @@ test('sends a streaming answer as the new characters only', async () => {
   })
 
   await run.engine.prompt('go')
+  await run.engine.idle()
   run.engine.flush()
 
   const appends = run.patches.flatMap((patch) => patch.appends)
@@ -224,7 +229,7 @@ test('holds the turn until the person answers the approval', async () => {
     }
   })
 
-  const turn = run.engine.prompt('clean the build')
+  void run.engine.prompt('clean the build')
   await new Promise((resolve) => setTimeout(resolve, 10))
 
   const waiting = run.engine.state()
@@ -235,7 +240,7 @@ test('holds the turn until the person answers the approval', async () => {
   )
 
   await run.engine.answerPermission('no')
-  await turn
+  await run.engine.idle()
   run.engine.flush()
 
   assert.deepEqual(await asked, { outcome: { outcome: 'selected', optionId: 'no' } })
@@ -261,10 +266,10 @@ test('refuses a tool call as cancelled when the person dismisses it', async () =
     }
   })
 
-  const turn = run.engine.prompt('write it')
+  void run.engine.prompt('write it')
   await new Promise((resolve) => setTimeout(resolve, 10))
   await run.engine.answerPermission(null)
-  await turn
+  await run.engine.idle()
 
   assert.deepEqual(await answer, { outcome: { outcome: 'cancelled' } })
   run.engine.dispose()
@@ -278,8 +283,10 @@ test('reopens the conversation after the agent was stopped', async () => {
   })
 
   await run.engine.prompt('first')
+  await run.engine.idle()
   await run.engine.stop()
   await run.engine.prompt('second')
+  await run.engine.idle()
 
   // The new process starts, replays the saved conversation, then takes the next turn.
   assert.deepEqual(
@@ -320,6 +327,7 @@ test('replays a stored session when the panel comes back', async () => {
   )
 
   await run.engine.load('s9')
+  await run.engine.idle()
   run.engine.flush()
 
   assert.equal(run.engine.state().agent, 'ready')
@@ -339,6 +347,7 @@ test('changes a model and reports the agent’s fresh options', async () => {
   })
 
   await run.engine.newSession()
+  await run.engine.idle()
   const state = await run.engine.setConfig('model', 'big')
 
   assert.equal(state.configs[0].currentValue, 'big')
@@ -372,6 +381,7 @@ test('keeps the conversation so a stopped agent costs nothing', async () => {
   })
 
   await run.engine.prompt('remember this')
+  await run.engine.idle()
   await run.engine.stop()
 
   assert.equal(run.engine.state().agent, 'stopped')
@@ -389,8 +399,10 @@ test('cancels a running turn by notification', async () => {
   })
 
   await run.engine.newSession()
+  await run.engine.idle()
   await run.engine.cancel()
   await run.engine.prompt('long one')
+  await run.engine.idle()
   run.engine.flush()
 
   assert.equal(
@@ -398,6 +410,75 @@ test('cancels a running turn by notification', async () => {
     true
   )
   run.engine.dispose()
+})
+
+test('reopens the conversation before changing a model it never loaded', async () => {
+  const run = harness({
+    ...HANDSHAKE,
+    'session/prompt': () => ({ stopReason: 'end_turn' }),
+    'session/load': () => ({}),
+    'session/set_config_option': () => ({
+      configOptions: [{ id: 'model', name: 'Model', currentValue: 'big', options: [{ value: 'big', name: 'Big' }] }]
+    })
+  })
+
+  await run.engine.prompt('hello')
+  await run.engine.idle()
+  await run.engine.stop()
+  const state = await run.engine.setConfig('model', 'big')
+
+  assert.equal(state.configs[0].currentValue, 'big')
+  assert.deepEqual(
+    run.agent().requests.map((call) => call.method),
+    ['initialize', 'session/load', 'session/set_config_option']
+  )
+  await run.engine.dispose()
+})
+
+test('forgets a session the agent no longer has', async () => {
+  const run = harness({
+    ...HANDSHAKE,
+    'session/load': () => {
+      throw new Error('session/load: no such session')
+    }
+  })
+
+  await run.engine.load('gone')
+  await run.engine.idle()
+  run.engine.flush()
+
+  const state = run.engine.state()
+  assert.equal(state.sessionId, null)
+  assert.match(state.error ?? '', /no such session/)
+  assert.deepEqual(run.drawn(), [])
+  await run.engine.dispose()
+})
+
+test('refuses a waiting approval when the conversation moves on', async () => {
+  let answer: Promise<unknown> | null = null
+  const run = harness({
+    ...HANDSHAKE,
+    'session/prompt': () => {
+      answer = run.agent().ask('session/request_permission', {
+        sessionId: 's1',
+        toolCall: { title: 'Write file', kind: 'edit' },
+        options: [{ optionId: 'ok', name: 'Allow', kind: 'allow_once' }]
+      })
+      return answer
+    },
+    'session/load': () => ({})
+  })
+
+  void run.engine.prompt('write it')
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(run.engine.state().permission?.title, 'Write file')
+
+  await run.engine.newSession()
+  await run.engine.idle()
+
+  assert.deepEqual(await answer, { outcome: { outcome: 'cancelled' } })
+  assert.equal(run.engine.state().permission, null)
+  await run.engine.dispose()
 })
 
 test('reads the agent’s config options', () => {

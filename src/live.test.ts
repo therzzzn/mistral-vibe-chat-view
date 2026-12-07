@@ -55,15 +55,26 @@ function drawn(patches: ChatPatch[]): ChatItem[] {
   return items
 }
 
-/** Waits for the agent to ask something, or gives up. */
-async function waitForPermission(engine: ChatEngine, timeoutMs = 120_000): Promise<PermissionAsk | null> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    const permission = engine.state().permission
-    if (permission) return permission
-    await new Promise((resolve) => setTimeout(resolve, 100))
+/**
+ * Stands in for the person: answers every approval the agent asks for while it works, so a turn
+ * is never left waiting on a panel nobody is looking at.
+ */
+function autoApprove(engine: ChatEngine): () => Promise<void> {
+  let answering = true
+  const loop = (async () => {
+    while (answering) {
+      const ask: PermissionAsk | null = engine.state().permission
+      if (ask) {
+        const option = ask.options.find((choice) => choice.kind === 'allow_once') ?? ask.options[0]
+        await engine.answerPermission(option.optionId)
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+  })()
+  return async () => {
+    answering = false
+    await loop
   }
-  return null
 }
 
 if (process.env.VIBE_CHAT_E2E) {
@@ -73,6 +84,7 @@ if (process.env.VIBE_CHAT_E2E) {
     assert.equal(snapshot.state.agent, 'stopped')
 
     const state = await run.engine.prompt('Reply with exactly: pong')
+    await run.engine.idle()
     assert.equal(state.agent, 'ready')
     assert.equal(state.sessionId?.length, 36)
     assert.ok(state.agentName?.includes('Mistral Vibe'))
@@ -88,7 +100,8 @@ if (process.env.VIBE_CHAT_E2E) {
 
     // A second turn proves the session survives between prompts.
     const second = await run.engine.prompt('Reply with exactly: pong two')
-    assert.equal(second.busy, false)
+    await run.engine.idle()
+    assert.equal(run.engine.state().busy, false)
     assert.equal(second.sessionId, state.sessionId)
 
     const saved = run.storage.get('conversation') as { sessionId?: string; items?: ChatItem[] } | undefined
@@ -101,6 +114,7 @@ if (process.env.VIBE_CHAT_E2E) {
   test('runs a tool call through the panel’s item stream', async () => {
     const run = harness(process.cwd())
     await run.engine.newSession()
+    await run.engine.idle()
 
     // Ask mode makes a tool call wait for the person — unless this workspace is already trusted,
     // or the Vibe config lets the call run, which is why the approval handshake is also covered
@@ -108,16 +122,10 @@ if (process.env.VIBE_CHAT_E2E) {
     const asked = await run.engine.setConfig('mode', 'ask')
     assert.equal(asked.configs.find((config) => config.id === 'mode')?.currentValue, 'ask')
 
-    const turn = run.engine.prompt('Use your shell tool to run: echo hello-from-orca')
-
-    for (let index = 0; index < 4; index += 1) {
-      const next = await waitForPermission(run.engine, index === 0 ? 120_000 : 2_000)
-      if (!next) break
-      const option = next.options.find((choice) => choice.kind === 'allow_once') ?? next.options[0]
-      await run.engine.answerPermission(option.optionId)
-    }
-
-    await turn
+    const stopAnswering = autoApprove(run.engine)
+    await run.engine.prompt('Use your shell tool to run: echo hello-from-orca')
+    await run.engine.idle()
+    await stopAnswering()
     const shown = drawn(run.patches)
     assert.ok(shown.some((item) => item.role === 'tool'))
     assert.equal(run.engine.state().busy, false)

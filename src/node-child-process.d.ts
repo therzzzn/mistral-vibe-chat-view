@@ -9,7 +9,11 @@ declare const process: {
 
 declare module 'node:child_process' {
   export type Readable = { on(event: 'data', listener: (chunk: { toString(): string }) => void): void }
-  export type Writable = { write(chunk: string): boolean; end(): void }
+  export type Writable = {
+    write(chunk: string): boolean
+    end(): void
+    on(event: 'error', listener: (error: Error) => void): void
+  }
   export type ChildProcess = {
     stdout: Readable
     stderr: Readable

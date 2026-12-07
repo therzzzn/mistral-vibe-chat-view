@@ -65,7 +65,7 @@ The plugin asks for three capabilities, and nothing else:
 
 ```sh
 orca plugin types .                # write .orca/types for the editor
-orca plugin test .                 # 38 tests in Node, no Orca window
+orca plugin test .                 # 40 tests in Node, no Orca window
 orca plugin check . --json         # render the panel twice against a stand-in host
 VIBE_CHAT_E2E=1 orca plugin test . # drive the real vibe-acp end to end (costs a model call)
 orca plugin dev watch . --check --shot .orca/shots --json

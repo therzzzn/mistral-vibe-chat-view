@@ -7,14 +7,8 @@ export const MAX_TEXT = 24_000
 /** The cap on one tool's input/output block. */
 export const MAX_DETAIL = 8_000
 
-export type TranscriptChange = {
-  /** The transcript was replaced, so the panel draws `upserts` alone. */
-  reset: boolean
-  upserts: ChatItem[]
-  appends: { id: string; text: string }[]
-}
-
-const NO_CHANGE: TranscriptChange = { reset: false, upserts: [], appends: [] }
+/** What changed: the items the panel should replace, in order. Empty when nothing did. */
+export type TranscriptChange = ChatItem[]
 
 /** The conversation the agent has shown so far, keyed the way the agent keys it. */
 export class Transcript {
@@ -58,7 +52,7 @@ export class Transcript {
     return this.upsert({ id: `note:local-${this.localNote}`, role: 'note', title: tone, text })
   }
 
-  /** Applies one `session/update`. Returns what the panel must redraw. */
+  /** Applies one `session/update`. Returns the items the panel must redraw. */
   apply(update: Record<string, unknown>): TranscriptChange {
     switch (update.sessionUpdate) {
       case 'user_message_chunk':
@@ -74,23 +68,21 @@ export class Transcript {
       case 'plan':
         return this.plan(update)
       default:
-        return NO_CHANGE
+        return []
     }
   }
 
   private appendText(update: Record<string, unknown>, role: ChatItem['role'], prefix: string): TranscriptChange {
     const text = contentText(update.content)
-    if (!text) return NO_CHANGE
+    if (!text) return []
     const messageId = typeof update.messageId === 'string' && update.messageId ? update.messageId : role
     const id = `${prefix}:${messageId}`
     const existing = this.index.get(id)
-    if (!existing) {
-      return this.upsert({ id, role, text: clip(text, MAX_TEXT) })
-    }
+    if (!existing) return this.upsert({ id, role, text: clip(text, MAX_TEXT) })
     const grown = clip((existing.text ?? '') + text, MAX_TEXT)
-    if (grown === existing.text) return NO_CHANGE
+    if (grown === existing.text) return []
     existing.text = grown
-    return { reset: false, upserts: [{ ...existing }], appends: [{ id, text: grown }] }
+    return [{ ...existing }]
   }
 
   private toolCall(update: Record<string, unknown>): ChatItem {
@@ -121,15 +113,14 @@ export class Transcript {
       typeof update.title === 'string' && update.title
         ? update.title
         : (existing?.title ?? String(meta.tool_name ?? 'Tool'))
-    const next: ChatItem = {
+    return this.upsert({
       id,
       role: 'tool',
       toolCallId,
       title,
       status: status ?? 'done',
       detail: detail || existing?.detail
-    }
-    return this.upsert(next)
+    })
   }
 
   private plan(update: Record<string, unknown>): TranscriptChange {
@@ -147,9 +138,9 @@ export class Transcript {
   private upsert(item: ChatItem): TranscriptChange {
     const existing = this.index.get(item.id)
     const merged: ChatItem = existing ? { ...existing, ...item } : item
-    if (existing && sameItem(existing, merged)) return NO_CHANGE
+    if (existing && sameItem(existing, merged)) return []
     this.put(merged)
-    return { reset: false, upserts: [{ ...merged }], appends: [] }
+    return [{ ...merged }]
   }
 
   private put(item: ChatItem): void {

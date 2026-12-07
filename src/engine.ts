@@ -17,6 +17,7 @@ import { clip, Transcript } from './transcript'
 
 const PROTOCOL_VERSION = 1
 const SETTINGS_DEFAULTS: EngineSettings = { command: 'vibe-acp', wslDistro: '', autoStart: true }
+const HANDSHAKE_MS = 20_000
 const FLUSH_MS = 120
 const STATE_MS = 200
 const PERSIST_MS = 1500
@@ -96,6 +97,9 @@ export class ChatEngine {
   private permissionSeq = 1
   private seq = 0
   private started: Promise<void> | null = null
+  /** The turn in flight, and a session switch in flight, so `idle()` can wait on both. */
+  private turn: Promise<void> | null = null
+  private work: Promise<void> | null = null
   private dirty: { reset: boolean; ids: Set<string>; sends: Map<string, ChatItem> } = emptyDirty()
   private lastSent = new Map<string, ChatItem>()
   private flushTimer: ReturnType<typeof setTimeout> | null = null
@@ -158,10 +162,24 @@ export class ChatEngine {
     this.collect(this.transcript.addUser(trimmed))
     this.busy = true
     this.publish()
+    // A turn outlives a panel request's 30 s deadline, so it reports itself through posts.
+    this.turn = this.track(this.runTurn(trimmed))
+    return this.state()
+  }
+
+  /** Resolves once nothing is in flight: the answer a turn and a session switch end on. */
+  async idle(): Promise<void> {
+    while (this.turn || this.work) {
+      const inFlight = [this.turn, this.work].filter((promise): promise is Promise<void> => promise !== null)
+      await Promise.all(inFlight.map((promise) => promise.catch(() => undefined)))
+    }
+  }
+
+  private async runTurn(text: string): Promise<void> {
     try {
       const answer = (await this.process?.request('session/prompt', {
         sessionId: this.sessionId,
-        prompt: [{ type: 'text', text: trimmed }]
+        prompt: [{ type: 'text', text }]
       })) as { stopReason?: string } | undefined
       this.noteStopReason(answer?.stopReason)
     } catch (failure) {
@@ -169,11 +187,25 @@ export class ChatEngine {
       this.collect(this.transcript.note(`The turn failed: ${this.error}`, 'warning'))
     } finally {
       this.busy = false
+      this.settlePermission(null)
       this.publish()
       this.flush()
       await this.persist()
     }
-    return this.state()
+  }
+
+  /** Follows a promise so `idle()` can wait for it and a failure still reaches the panel. */
+  private track(promise: Promise<void>): Promise<void> {
+    const tracked = promise
+      .catch((failure) => {
+        this.error = message(failure)
+        this.publish()
+      })
+      .finally(() => {
+        if (this.turn === tracked) this.turn = null
+        if (this.work === tracked) this.work = null
+      })
+    return tracked
   }
 
   async cancel(): Promise<ChatState> {
@@ -187,7 +219,7 @@ export class ChatEngine {
     this.error = null
     await this.ensureStarted()
     if (!this.ready()) return this.state()
-    await this.openSession(null)
+    this.work = this.track(this.openSession(null))
     return this.state()
   }
 
@@ -199,13 +231,15 @@ export class ChatEngine {
     if (this.sessionId === sessionId && this.transcript.all.length > 0 && this.sessionLive) {
       return this.state()
     }
-    await this.openSession(sessionId)
+    this.status = 'ready'
+    this.work = this.track(this.openSession(sessionId))
     return this.state()
   }
 
   async setConfig(id: string, value: string): Promise<ChatState> {
     await this.ensureStarted()
     if (!this.ready() || !this.sessionId) return this.state()
+    if (!this.sessionLive) await this.openSession(this.sessionId)
     this.error = null
     try {
       const answer = (await this.process?.request('session/set_config_option', {
@@ -254,18 +288,22 @@ export class ChatEngine {
     const items = this.transcript.all.map((item) => ({ ...item }))
     this.stopProcess('restarting')
     this.error = null
+    this.status = 'starting'
     if (session) {
       // Keep the picture while the agent replays the conversation it stored.
-      this.status = 'starting'
+      this.sessionId = session
       this.transcript.load(items)
       this.clearSent()
-      this.publish()
-      await this.ensureStarted()
-      await this.openSession(session)
-    } else {
-      await this.ensureStarted()
     }
+    this.publish()
+    this.work = this.track(this.reopen(session))
     return this.state()
+  }
+
+  private async reopen(session: string | null): Promise<void> {
+    await this.ensureStarted()
+    if (!this.ready()) return
+    await this.openSession(session)
   }
 
   async stop(): Promise<ChatState> {
@@ -345,7 +383,7 @@ export class ChatEngine {
           terminal: false
         },
         clientInfo: { name: 'orca-mistral-vibe-chat', title: 'Orca Mistral Vibe Chat', version: '0.1.0' }
-      })) as { agentInfo?: { name?: string; title?: string; version?: string } } | undefined
+      }, HANDSHAKE_MS)) as { agentInfo?: { name?: string; title?: string; version?: string } } | undefined
       const info = handshake?.agentInfo
       this.agentName = info?.title ?? info?.name ?? 'Mistral Vibe'
       if (info?.version) this.agentName = `${this.agentName} ${info.version}`
@@ -365,20 +403,34 @@ export class ChatEngine {
     const process = this.process
     if (!process?.alive) throw new Error(this.error ?? 'The agent is not running.')
     this.sessionId = sessionId
+    this.sessionLive = false
+    this.settlePermission(null)
     this.transcript.clear()
     this.clearSent()
     this.configs = []
     this.commands = []
     this.usage = null
     this.title = null
-    this.dirty = emptyDirty()
-    this.dirty.reset = true
+    this.collectReset()
     this.publish()
+    this.flush()
 
     const params = { cwd: this.cwd ?? '.', mcpServers: [] as unknown[] }
-    const answer = (await process.request(sessionId ? 'session/load' : 'session/new', sessionId
-      ? { ...params, sessionId }
-      : params)) as { sessionId?: string; configOptions?: unknown } | undefined
+    let answer: { sessionId?: string; configOptions?: unknown } | undefined
+    try {
+      answer = (await process.request(
+        sessionId ? 'session/load' : 'session/new',
+        sessionId ? { ...params, sessionId } : params
+      )) as { sessionId?: string; configOptions?: unknown } | undefined
+    } catch (failure) {
+      // The agent has no such session: leave nothing pointing at it, so the next turn starts
+      // cleanly instead of retrying a conversation this process never loaded.
+      this.sessionId = null
+      this.sessionLive = false
+      this.flush()
+      this.publish()
+      throw failure
+    }
 
     if (!sessionId && answer?.sessionId) this.sessionId = answer.sessionId
     this.sessionLive = true
@@ -390,6 +442,7 @@ export class ChatEngine {
 
   private stopProcess(reason: string): void {
     this.sessionLive = false
+    this.started = null
     this.settlePermission(null)
     const process = this.process
     this.process = null
@@ -421,8 +474,7 @@ export class ChatEngine {
     if (sessionId && this.sessionId && sessionId !== this.sessionId) return
     const update = params.update
     if (!update || typeof update !== 'object') return
-    const change = this.transcript.apply(update as Record<string, unknown>)
-    this.collect(change)
+    this.collect(this.transcript.apply(update as Record<string, unknown>))
     this.noteUpdate(update as Record<string, unknown>)
     if (this.noteChanged) {
       this.noteChanged = false
@@ -545,22 +597,21 @@ export class ChatEngine {
 
   // ---------------------------------------------------------------- drawing
 
-  private collect(change: {
-    reset?: boolean
-    upserts: ChatItem[]
-    appends?: { id: string; text: string }[]
-  }): void {
-    if (change.reset) {
-      this.dirty.reset = true
-      this.dirty.sends.clear()
-      this.dirty.ids.clear()
-      this.lastSent.clear()
-    }
-    for (const item of change.upserts) {
+  private collect(items: ChatItem[]): void {
+    for (const item of items) {
       this.dirty.ids.add(item.id)
       this.dirty.sends.set(item.id, item)
     }
-    if (change.upserts.length > 0 || change.reset) this.publishPatchSoon()
+    if (items.length > 0) this.publishPatchSoon()
+  }
+
+  /** Tells the panel the transcript is gone, before a replay fills it in. */
+  private collectReset(): void {
+    this.dirty.reset = true
+    this.dirty.sends.clear()
+    this.dirty.ids.clear()
+    this.lastSent.clear()
+    this.publishPatchSoon()
   }
 
   private publishPatchSoon(): void {
