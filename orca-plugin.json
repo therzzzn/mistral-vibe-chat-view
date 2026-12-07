@@ -1,0 +1,64 @@
+{
+  "manifestVersion": 2,
+  "id": "mistral-vibe-chat-view",
+  "name": "Mistral Vibe Chat",
+  "version": "0.1.0",
+  "description": "Talk to Mistral Vibe in a real chat view: streamed answers, tool calls, approvals, model and mode switches and past conversations, in the sidebar, with no terminal involved.",
+  "author": {
+    "name": "Mistral Vibe Chat contributors"
+  },
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.247"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "chat",
+        "title": "Vibe Chat",
+        "icon": "agent",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "settings": [
+      {
+        "key": "command",
+        "title": "Vibe command",
+        "description": "How Orca starts Mistral Vibe's ACP server. A plain `vibe-acp` uses the one on PATH; an absolute path or a wrapper script works too. Arguments are allowed, for example `vibe-acp --model mistral-large-4-0`.",
+        "type": "string",
+        "default": "vibe-acp",
+        "placeholder": "vibe-acp"
+      },
+      {
+        "key": "wslDistro",
+        "title": "Run Vibe in WSL",
+        "description": "Windows only. Run the command inside this WSL distribution, with the workspace folder translated to its Linux path. Leave empty to use the distribution a WSL workspace already lives in.",
+        "type": "string",
+        "default": "",
+        "placeholder": "Ubuntu"
+      },
+      {
+        "key": "autoStart",
+        "title": "Reopen the last conversation",
+        "description": "When the panel opens, reconnect to the conversation it last drew and let Vibe replay it.",
+        "type": "boolean",
+        "default": true
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "workspace:read"
+    }
+  ]
+}
