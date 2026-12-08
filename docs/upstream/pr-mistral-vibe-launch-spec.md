@@ -49,6 +49,12 @@ A pull request against `stablyai/orca`. The code is `docs/orca-chat-parity.patch
 >   `AGENT_SESSION_SETUP_COMMANDS`. Vibe ships no PowerShell installer, so a Windows host gets no
 >   install line rather than a wrong one.
 >
+> On Mistral's side this is the accepted shape rather than a workaround. Its 2026-12-01 allowance
+> change counts usage made through non-Mistral products against the API allowance instead of the Vibe
+> allowance, and it adds that "the use of Mistral harnesses via ACP with third-party tools is
+> accepted". This spec launches Mistral's own `vibe-acp` and speaks ACP to it: no key is copied, no
+> request is re-pointed at `api.mistral.ai`, so a Vibe allowance stays Vibe usage.
+>
 > One thing is deliberately missing and it is the one that blocks bots: **`instructions`.** Absent,
 > a chat with standing instructions cannot start. Vibe reads the folder's `AGENTS.md`, but only when
 > that folder is listed in `$VIBE_HOME/trusted_folders.toml` — with the folder trusted by hand, the

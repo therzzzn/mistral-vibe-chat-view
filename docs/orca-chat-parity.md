@@ -68,6 +68,34 @@ Facts the spec rests on, all checked against a live `vibe-acp` 3.2.1 with
 | Install location | `uv tool install mistral-vibe` → `~/.local/bin/vibe-acp`. |
 | Standing instructions | `AGENTS.md` in the workspace, but read only when the folder is in `$VIBE_HOME/trusted_folders.toml`; `_meta` hints on `session/new` change nothing. |
 
+## Why this shape, and not a wrapper
+
+Mistral changed its allowance rules for plans on 2026-12-01: usage made through non-Mistral
+products counts against the monthly API allowance instead of the Vibe allowance, and the
+announcement adds that "the use of Mistral harnesses via ACP with third-party tools is accepted".
+Projects that reuse a plan's Vibe key from their own client (magpie's plan path, for instance) fall
+on the wrong side of that; going through Mistral's own harness does not.
+
+This spec launches Mistral's own `vibe-acp` and speaks ACP to it. No key is copied, no request is
+re-pointed at `api.mistral.ai`, and Vibe keeps its own sign-in, telemetry and update behaviour, so a
+Vibe allowance is spent as Vibe usage.
+
+## Baseline on the real app
+
+Run against the installed Windows Orca from this WSL folder, before any patch:
+
+```
+$ orca agent launch --agent mistral-vibe --surface chat --json
+{ "ok": false,
+  "error": { "code": "agent_launch_surface_unavailable",
+             "message": "mistral-vibe can't open as a chat here because this agent has no
+                         structured session. Start it in a terminal instead." },
+  "_meta": { "runtimeId": "d604d60e-…" } }
+```
+
+The runtime id is set, so the desktop app answered: this is the before-state a test of the patch has
+to flip, and the same command after a patched app is the one proof that matters.
+
 ## What has been checked, and what has not
 
 Against the real binary:
