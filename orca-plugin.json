@@ -4,15 +4,16 @@
   "id": "mistral-vibe-chat-view",
   "name": "Mistral Vibe Chat",
   "version": "0.1.0",
-  "description": "Talk to Mistral Vibe in a real chat view: streamed answers, tool calls, approvals, model and mode switches and past conversations, in the sidebar, with no terminal involved.",
+  "description": "Talk to Mistral Vibe in a real chat view: streamed answers, tool calls, approvals, model and mode switches and past conversations, in the sidebar, with no terminal involved. Unofficial; not made or endorsed by Mistral or Stably.",
   "author": {
-    "name": "Mistral Vibe Chat contributors"
+    "name": "therzzzn",
+    "url": "https://github.com/therzzzn"
   },
   "license": "MIT",
   "icon": "images/icon.png",
   "repository": "https://github.com/therzzzn/mistral-vibe-chat-view",
   "engines": {
-    "orca": ">=1.4.247"
+    "orca": ">=1.4.248"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,

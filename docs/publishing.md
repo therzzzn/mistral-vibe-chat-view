@@ -8,21 +8,25 @@ person who owns the account it is published under. This file is the checklist fo
 Published at `https://github.com/therzzzn/mistral-vibe-chat-view`, so the publisher is `therzzzn`
 and the plugin installs as `therzzzn.mistral-vibe-chat-view`.
 
-- `orca-plugin.json` validates for manifest format 2 (`orca plugin validate .`) and the listing
-  check passes with no warnings (`orca plugin check . --json`).
-- `images/icon.png` is a 256×256 static PNG, 2.8 KB, well inside the 128×128 minimum, square shape
-  and 256 KB ceiling. The manifest points at it with `"icon": "images/icon.png"`.
-- `LICENSE` is MIT and the manifest says `"license": "MIT"`, as the
-  [listing policy](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-listing-policy.md)
-  requires a free-to-install plugin to declare.
-- No `publisher` field: Orca derives it from the repository owner, the way a Go module path does.
-  The manifest's `id` is `mistral-vibe-chat-view`, so a repository under `github.com/acme` installs
-  as `acme.mistral-vibe-chat-view`.
-- The release entry can be regenerated at any time with:
+Checked against Orca's own standards — the manifest reference, the catalog reference, the listing
+policy and the host API reference, plus every gate the plugin directory runs:
 
-  ```sh
-  orca plugin release-entry . --json
-  ```
+| Rule | Where it comes from | This plugin |
+| --- | --- | --- |
+| Manifest format 2, valid, no deprecated fields | `plugin-manifest.md` | `orca-plugin.json` validates; no `publisher`, no deprecated key |
+| `engines.orca` reaches every feature used | host API version table, `ui.catalog` table | `>=1.4.248`: `Box` is catalog 4 (1.4.248) and `Collapsible`, `Markdown`, `CodeView`, `Callout`, `Textarea` and `IconButton.tooltip` are 1.4.247; the newest host method used is `workspace.list`, host API 1.3 (1.4.247) |
+| Capabilities match what the code asks for | `plugin-host-api.md` | `storage:own`, `settings:own`, `workspace:read`; no worker method outside them is called |
+| Execution profile is the least that works | `plugin-manifest.md` | `trusted-worker`, because `main` is a worker; the panel alone would be `sandboxed-ui` |
+| Free, no paywall | listing policy | free, MIT |
+| No tracking or data collection | listing policy | no network call at all: `grep` finds no `fetch`, no telemetry, no analytics |
+| No impersonation | listing policy | `author` is `therzzzn`, the README and the description say it is unofficial and not endorsed by Mistral or Stably |
+| No obfuscated code | listing policy | plain TypeScript sources, no build step for the panel (`ui: "components"`) |
+| Images | manifest reference | `images/icon.png`, 256×256 static PNG, 2.8 KB (needs ≥128×128 square, ≤256 KB) |
+| Install size | `plugin-content-hash.ts` | 27 files, 181 KB; `.git`, `.orca` and `node_modules` are skipped by Orca |
+| Gates | `plugin-authoring.md` | `orca plugin validate`, `orca plugin check` (both scenarios, no issues), `orca plugin test` (47), `orca plugin release-entry`, and the directory's own `config/scripts/plugin-authoring/content-validation/validate-plugin-files.mjs` |
+
+`orca plugin check` also proves the listing side: the panel renders in both of its scenarios with no
+issues or warnings, which is the same render the directory runs against the latest release.
 
 ## What is left
 

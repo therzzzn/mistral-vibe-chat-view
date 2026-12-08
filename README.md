@@ -1,5 +1,7 @@
 # Mistral Vibe Chat for Orca
 
+An unofficial community plugin: not made by, affiliated with or endorsed by Mistral or Stably.
+
 A chat view for [Mistral Vibe](https://github.com/mistralai/mistral-vibe) inside
 [Orca](https://github.com/stablyai/orca): a sidebar panel, not a terminal. Ask questions, watch the
 answer stream in, see every tool call, approve or refuse what Vibe wants to run, switch model, mode
@@ -57,7 +59,7 @@ The plugin asks for three capabilities, and nothing else:
 
 ## Requirements
 
-- Orca 1.4.247 or newer.
+- Orca 1.4.248 or newer, the first release with the `Box` container the panel draws with.
 - Mistral Vibe installed and signed in, with `vibe-acp` on `PATH` (`vibe --setup` once). Any Vibe
   that ships ACP mode works; `vibe-acp --version` tells you what you have.
 
