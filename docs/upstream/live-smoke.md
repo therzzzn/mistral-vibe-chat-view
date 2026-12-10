@@ -51,6 +51,21 @@ ok   AGENTS.md follows the trust list — folder is not trusted, so AGENTS.md wa
   `_meta` trust hints on `session/new` changed nothing. So a bot's instructions would be written
   into `AGENTS.md` and then silently unused unless Orca also trusts the folder in Vibe's own list.
 
+## Standing instructions over ACP (probed by hand, not by the script)
+
+A second probe, kept out of the script because it writes to Vibe's trust store:
+
+```
+session/new _meta  → workspace_trust.status = untrusted, availableDecisions = [trust_cwd, decline]
+_trust/status      → { "trust_status": "untrusted", "details": { detectedFiles: ["AGENTS.md"], ... } }
+_trust/decision    → { "trust_status": "trusted" }        # decision: "trust_cwd"
+reply              → "Hello — good to see you.\n\nVIBE-TRUST-OK"
+```
+
+`AGENTS.md` was honoured after the decision and ignored before it, and `trusted_folders.toml` gained
+the folder. Both methods need a `sessionId`: Vibe rejects a session-less decision because it is a
+persistent write to the trust store.
+
 ## What is still untested
 
 `orca agent launch --agent mistral-vibe --surface chat` in a real app, on Windows and on macOS, and

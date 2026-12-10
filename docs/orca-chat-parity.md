@@ -96,6 +96,42 @@ $ orca agent launch --agent mistral-vibe --surface chat --json
 The runtime id is set, so the desktop app answered: this is the before-state a test of the patch has
 to flip, and the same command after a patched app is the one proof that matters.
 
+## Standing instructions: the channel exists, Orca has no hook for it
+
+Earlier this note said a bot chat could not start because Vibe's `AGENTS.md` is only read in a
+folder listed in `$VIBE_HOME/trusted_folders.toml` and `_meta` trust hints change nothing. That is
+still true, and it is also not the end of the story: Vibe exposes a trust channel over ACP itself.
+
+Vibe is a Python package (`uv tool install mistral-vibe`), so this comes from its source, not from
+guessing (`vibe/acp/agent.py`):
+
+- `session/new` answers `_meta.workspace_trust` with `status` (`trusted`, `session`, `untrusted`),
+  `detectedFiles`, `settingsPath` and `availableDecisions`.
+- `_trust/status { sessionId, cwd }` answers the same.
+- `_trust/decision { sessionId, cwd, decision }` takes `trust_repo`, `trust_cwd` or `decline`, and
+  needs the `sessionId`: "a trust decision is a persistent write to the trust store, so an untrusted
+  ACP peer's claim must be anchored to a session Vibe itself created".
+
+Probed live in a folder Vibe did not trust, with an `AGENTS.md` whose token the model has to echo:
+
+```
+session/new _meta  → workspace_trust.status = untrusted, availableDecisions = [trust_cwd, decline]
+_trust/decision    → { "trust_status": "trusted" }
+reply              → "Hello — good to see you.\n\nVIBE-TRUST-OK"
+```
+
+So once the decision is made, `AGENTS.md` is read and the instruction is honoured. Two consequences
+for the patch:
+
+1. `instructions: deliverVibeInstructions` becomes possible: write Orca's block into the workspace's
+   `AGENTS.md` (`writeFolderContextFile`, as Hermes' `.hermes.md` does) and make the trust decision
+   for that folder.
+2. The decision needs the session id, and `AcpLaunchSpec` has no seam for it: `instructions.launch`
+   runs around the open and returns `args`, `env`, `sessionMeta`, `aroundSessionOpen` and `release`,
+   none of which can issue a request. The patch therefore needs one small addition — an
+   `afterOpen(session)` on what a delivery returns, or a `sessionStarted` hook on the spec — before
+   Vibe can carry a bot's instructions. That is the concrete ask from my comment on the issue.
+
 ## What has been checked, and what has not
 
 Against the real binary:
@@ -122,9 +158,9 @@ Still to do before it could merge:
 1. A full `pnpm test`, and a real launch — `orca agent launch --agent mistral-vibe --surface chat`
    on macOS and Windows, and mobile chat. Nothing here has opened a Vibe chat through Orca; this
    WSL runtime has no desktop plugin service, so it needs a patched app or an upstream build.
-2. `instructions`: absent, so a chat with standing instructions — every bot — cannot start. The
-   delivery is almost certainly Orca's block in the folder's `AGENTS.md`, but that only counts once
-   the folder is trusted in Vibe's own `trusted_folders.toml`, and Orca does not write that today.
+2. `instructions`: the channel is known now (`AGENTS.md` plus `_trust/decision`, see above), and what
+   the patch still needs is one Orca hook to issue that call after `session/new`. Until then a chat
+   with standing instructions — every bot — cannot start.
 3. `transcriptImport`: `null` until Vibe's journal format is mapped, so Session History shows no
    Vibe rows.
 
